@@ -267,32 +267,20 @@ export const finalizeFullScan = async (
   job: FinalizeFullScanJob,
 ) => {
   await extendScanLease(env, job.bucket, job.generation)
-  const dirtyFolder = await env.R2_INDEX_DB
+  const dirtyFolders = await env.R2_INDEX_DB
     .prepare(
       `
 SELECT prefix
 FROM folders
 WHERE bucket = ? AND needs_recompute = 1
-LIMIT 1
+ORDER BY (LENGTH(prefix) - LENGTH(REPLACE(prefix, '/', ''))) DESC, prefix DESC
+LIMIT 250
 `,
     )
     .bind(job.bucket)
-    .first<{ prefix: string }>()
+    .all<{ prefix: string }>()
 
-  if (dirtyFolder) {
-    const dirtyFolders = await env.R2_INDEX_DB
-      .prepare(
-        `
-SELECT prefix
-FROM folders
-WHERE bucket = ? AND needs_recompute = 1
-ORDER BY prefix
-LIMIT 250
-`,
-      )
-      .bind(job.bucket)
-      .all<{ prefix: string }>()
-
+  if (dirtyFolders.results.length > 0) {
     await enqueueRecomputeFolders(
       env.R2_INDEX_SCAN_QUEUE,
       job.bucket,
@@ -316,6 +304,7 @@ WHERE bucket = ?
   AND prefix != ''
   AND explicit_marker = 0
   AND total_file_count = 0
+ORDER BY (LENGTH(prefix) - LENGTH(REPLACE(prefix, '/', ''))) DESC, prefix DESC
 LIMIT 100
 `,
     )

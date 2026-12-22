@@ -47,4 +47,24 @@ describe('indexer jobs', () => {
     expect((sent[0] as { prefixes: string[] }).prefixes).toHaveLength(25)
     expect((sent[1] as { prefixes: string[] }).prefixes).toHaveLength(1)
   })
+
+  it('deduplicates and sorts recompute prefixes deepest-first across chunks', async () => {
+    const { queue, sent } = createQueue()
+    await enqueueRecomputeFolders(queue, 'poi-db', [
+      '',
+      'a/',
+      'a/b/c/',
+      'b/',
+      'a/b/',
+      'a/b/c/',
+      'b/c/',
+    ])
+    expect(sent).toEqual([
+      {
+        kind: 'recompute-folders',
+        bucket: 'poi-db',
+        prefixes: ['a/b/c/', 'b/c/', 'a/b/', 'b/', 'a/', ''],
+      },
+    ])
+  })
 })

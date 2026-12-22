@@ -4,9 +4,11 @@ import {
   getAncestorPrefixes,
   getName,
   getParentPrefix,
+  getPrefixDepth,
   getPrefixUpperBound,
   isFolderMarkerKey,
   normalizeObjectKeyForIndex,
+  sortPrefixesDeepestFirst,
 } from './prefix'
 
 describe('prefix helpers', () => {
@@ -45,5 +47,26 @@ describe('prefix helpers', () => {
   it('computes prefix upper bounds', () => {
     expect(getPrefixUpperBound('a/')).toBe('a0')
     expect(getPrefixUpperBound('')).toBeNull()
+  })
+
+  it('computes prefix depth and sorts deepest-first then descending prefix', () => {
+    expect(getPrefixDepth('')).toBe(0)
+    expect(getPrefixDepth('a/')).toBe(1)
+    expect(getPrefixDepth('a/b/c/')).toBe(3)
+    expect(getPrefixDepth('艦/b/')).toBe(2)
+
+    expect(
+      sortPrefixesDeepestFirst([
+        '',
+        'a/',
+        'b/',
+        'a/a/',
+        'a/b/',
+        'a/b/c/',
+        'a/b/',
+        'z/',
+        'a/b/a/',
+      ]),
+    ).toEqual(['a/b/c/', 'a/b/a/', 'a/b/', 'a/a/', 'z/', 'b/', 'a/', ''])
   })
 })

@@ -7,6 +7,7 @@ import type {
   RecomputeFoldersJob,
   ScanJob,
 } from '../../shared/jobs'
+import { sortPrefixesDeepestFirst } from '../../shared/prefix'
 
 const RECOMPUTE_CHUNK_SIZE = 25
 
@@ -67,7 +68,7 @@ export const enqueueRecomputeFolders = async (
   bucket: BucketName,
   prefixes: string[],
 ) => {
-  const uniquePrefixes = [...new Set(prefixes)]
+  const uniquePrefixes = sortPrefixesDeepestFirst(prefixes)
 
   for (let index = 0; index < uniquePrefixes.length; index += RECOMPUTE_CHUNK_SIZE) {
     await queue.send({

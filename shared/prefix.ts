@@ -49,3 +49,25 @@ export const getPrefixUpperBound = (prefix: string) => {
 
 export const getFolderMarkerPrefix = (key: string) =>
   isFolderMarkerKey(key) ? key : `${normalizeObjectKeyForIndex(key)}/`
+
+export const getPrefixDepth = (prefix: string) => {
+  let depth = 0
+  for (let index = 0; index < prefix.length; index += 1) {
+    if (prefix.charCodeAt(index) === 47) {
+      depth += 1
+    }
+  }
+  return depth
+}
+
+export const sortPrefixesDeepestFirst = (prefixes: Iterable<string>) =>
+  [...new Set(prefixes)].sort((a, b) => {
+    const depthDiff = getPrefixDepth(b) - getPrefixDepth(a)
+    if (depthDiff !== 0) {
+      return depthDiff
+    }
+    if (a === b) {
+      return 0
+    }
+    return a < b ? 1 : -1
+  })
