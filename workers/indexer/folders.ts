@@ -5,7 +5,7 @@ import {
   getFolderMarkerPrefix,
   getName,
   getParentPrefix,
-  getPrefixUpperBound,
+  sortPrefixesDeepestFirst,
 } from '../../shared/prefix'
 import type { FolderStatsRow, IndexedObject } from '../../shared/db/types'
 
@@ -306,46 +306,59 @@ export const recomputeFolders = async (
   const db = env.R2_INDEX_DB
   const now = Date.now()
 
-  for (const prefix of new Set(prefixes)) {
-    const upperBound = getPrefixUpperBound(prefix)
-    const aggregate =
-      prefix === '' || upperBound === null
-        ? await db
-            .prepare(
-              `
-SELECT COALESCE(SUM(size), 0) AS size,
-       COUNT(*) AS total_file_count,
-       MIN(uploaded_at) AS created_at,
-       MAX(uploaded_at) AS modified_at
-FROM objects
-WHERE bucket = ?
+  for (const prefix of sortPrefixesDeepestFirst(prefixes)) {
+    const aggregate = await db
+      .prepare(
+        `
+SELECT
+  COALESCE(obj.size, 0) + COALESCE(fld.size, 0) AS size,
+  COALESCE(obj.total_file_count, 0) + COALESCE(fld.total_file_count, 0) AS total_file_count,
+  CASE
+    WHEN obj.created_at IS NULL THEN fld.created_at
+    WHEN fld.created_at IS NULL THEN obj.created_at
+    ELSE MIN(obj.created_at, fld.created_at)
+  END AS created_at,
+  CASE
+    WHEN obj.modified_at IS NULL THEN fld.modified_at
+    WHEN fld.modified_at IS NULL THEN obj.modified_at
+    ELSE MAX(obj.modified_at, fld.modified_at)
+  END AS modified_at,
+  COALESCE(fld.dirty_child_count, 0) AS dirty_child_count
+FROM (
+  SELECT
+    COALESCE(SUM(size), 0) AS size,
+    COUNT(*) AS total_file_count,
+    MIN(uploaded_at) AS created_at,
+    MAX(uploaded_at) AS modified_at
+  FROM objects
+  WHERE bucket = ? AND parent_prefix = ?
+) AS obj
+CROSS JOIN (
+  SELECT
+    COALESCE(SUM(size), 0) AS size,
+    COALESCE(SUM(total_file_count), 0) AS total_file_count,
+    MIN(created_at) AS created_at,
+    MAX(modified_at) AS modified_at,
+    COALESCE(SUM(CASE WHEN needs_recompute != 0 THEN 1 ELSE 0 END), 0) AS dirty_child_count
+  FROM folders
+  WHERE bucket = ? AND parent_prefix = ?
+) AS fld
 `,
-            )
-            .bind(bucket)
-            .first<{
-              size: number
-              total_file_count: number
-              created_at: number | null
-              modified_at: number | null
-            }>()
-        : await db
-            .prepare(
-              `
-SELECT COALESCE(SUM(size), 0) AS size,
-       COUNT(*) AS total_file_count,
-       MIN(uploaded_at) AS created_at,
-       MAX(uploaded_at) AS modified_at
-FROM objects
-WHERE bucket = ? AND key >= ? AND key < ?
-`,
-            )
-            .bind(bucket, prefix, upperBound)
-            .first<{
-              size: number
-              total_file_count: number
-              created_at: number | null
-              modified_at: number | null
-            }>()
+      )
+      .bind(bucket, prefix, bucket, prefix)
+      .first<{
+        size: number
+        total_file_count: number
+        created_at: number | null
+        modified_at: number | null
+        dirty_child_count: number
+      }>()
+
+    if ((aggregate?.dirty_child_count ?? 0) > 0) {
+      continue
+    }
+
+    const totalFileCount = aggregate?.total_file_count ?? 0
 
     await db
       .prepare(
@@ -363,7 +376,7 @@ WHERE bucket = ? AND prefix = ?
       )
       .bind(
         aggregate?.size ?? 0,
-        aggregate?.total_file_count ?? 0,
+        totalFileCount,
         aggregate?.created_at ?? null,
         aggregate?.modified_at ?? null,
         now,
@@ -372,7 +385,9 @@ WHERE bucket = ? AND prefix = ?
       )
       .run()
 
-    await deleteEmptyFolder(db, bucket, prefix)
+    if (prefix !== '' && totalFileCount === 0) {
+      await deleteEmptyFolder(db, bucket, prefix)
+    }
   }
 }
 
